@@ -25,7 +25,7 @@ This project is just my personal learning, development and maintenance. I do not
 ## Features
 
 * Permanently open source and free.
-* Based on Xray-core v26.x (kernel version v1.260327.0), closely following upstream.
+* Based on Xray-core v26.9.30 (latest upstream kernel), closely following upstream.
 * Supports V2Ray, Trojan, Shadowsocks protocols.
 * Supports VLESS, XTLS, REALITY and other new features.
 * Supports VLESS Post-Quantum Encryption (PQE, mlkem768x25519plus).

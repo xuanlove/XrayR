@@ -25,7 +25,7 @@ Dự án này chỉ là học tập, phát triển và bảo trì cá nhân củ
 ## Điểm nổi bật
 
 * Mã nguồn mở vĩnh viễn và miễn phí.
-* Dựa trên Xray-core v26.x (phiên bản nhân v1.260327.0), theo sát upstream.
+* Dựa trên Xray-core v26.9.30 (phiên bản nhân mới nhất), theo sát upstream.
 * Hỗ trợ nhiều giao thức V2Ray, Trojan, Shadowsocks.
 * Hỗ trợ các tính năng mới như VLESS, XTLS, REALITY.
 * Hỗ trợ mã hóa hậu lượng tử VLESS (PQE, mlkem768x25519plus).

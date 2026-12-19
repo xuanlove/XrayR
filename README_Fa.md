@@ -25,7 +25,7 @@ A Xray backend framework that can easily support many panels.
 ## ویژگی‌ها
 
 * متن‌باز دائمی و رایگان.
-* مبتنی بر Xray-core v26.x (نسخه هسته v1.260327.0)، با پیگیری نزدیک به upstream.
+* مبتنی بر Xray-core v26.9.30 (جدیدترین نسخه هسته)، با پیگیری نزدیک به upstream.
 * پشتیبانی از پروتکل‌های V2Ray، Trojan، Shadowsocks.
 * پشتیبانی از ویژگی‌های جدید مانند VLESS، XTLS، REALITY.
 * پشتیبانی از رمزنگاری پساکوانتومی VLESS (PQE، mlkem768x25519plus).

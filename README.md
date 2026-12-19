@@ -25,7 +25,7 @@ A Xray backend framework that can easily support many panels.
 ## 特点
 
 * 永久开源且免费。
-* 基于 Xray-core v26.x（内核版本 v1.260327.0），紧跟上游最新特性。
+* 基于 Xray-core v26.9.30（最新上游内核），紧跟上游最新特性。
 * 支持 V2ray、Trojan、Shadowsocks 多种协议。
 * 支持 VLESS、XTLS、REALITY 等新特性。
 * 支持 VLESS 后量子加密（PQE，mlkem768x25519plus）。
