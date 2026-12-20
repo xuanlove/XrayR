@@ -31,6 +31,16 @@ func OutboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.
 	proxySetting := &conf.FreedomConfig{
 		DomainStrategy: domainStrategy,
 	}
+	// xray-core v26 blocks private/loopback/LAN destinations by default for
+	// proxy inbounds. Allow them explicitly via a final rule when requested.
+	if config.AllowPrivateOutbound {
+		proxySetting.FinalRules = []*conf.FreedomFinalRuleConfig{
+			{
+				Action:  "allow",
+				Network: &conf.NetworkList{"tcp", "udp"},
+			},
+		}
+	}
 	// Used for Shadowsocks-Plugin
 	if nodeInfo.NodeType == "dokodemo-door" {
 		proxySetting.Redirect = fmt.Sprintf("127.0.0.1:%d", nodeInfo.Port-1)

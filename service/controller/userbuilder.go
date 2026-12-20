@@ -167,7 +167,14 @@ func cipherFromString(c string) shadowsocks.CipherType {
 }
 
 func (c *Controller) buildUserTag(user *api.UserInfo) string {
-	return fmt.Sprintf("%s|%s|%d", c.Tag, user.Email, user.UID)
+	c.stateLock.RLock()
+	tag := c.Tag
+	c.stateLock.RUnlock()
+	return buildUserTagWithTag(tag, user)
+}
+
+func buildUserTagWithTag(tag string, user *api.UserInfo) string {
+	return fmt.Sprintf("%s|%s|%d", tag, user.Email, user.UID)
 }
 
 func (c *Controller) checkShadowsocksPassword(password string, method string) (string, error) {

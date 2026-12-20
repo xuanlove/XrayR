@@ -139,17 +139,29 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 		}
 
 		proxySetting, _ := proxySetting.(*conf.ShadowsocksServerConfig)
-		// shadowsocks must have a random password
-		// shadowsocks2022's password == user PSK, thus should a length of string >= 32 and base64 encoder
-		b := make([]byte, 32)
-		rand.Read(b)
-		randPasswd := hex.EncodeToString(b)
 		if C.Contains(shadowaead_2022.List, cipher) {
+			// shadowsocks2022's password == user PSK; its decoded length must
+			// match the cipher key length (16 bytes for aes-128, 32 for aes-256).
+			// xray-core only supports multi-user mode for the aes-blake3 ciphers.
+			var keyLen int
+			switch cipher {
+			case "2022-blake3-aes-128-gcm":
+				keyLen = 16
+			case "2022-blake3-aes-256-gcm":
+				keyLen = 32
+			default:
+				return nil, fmt.Errorf("unsupported Shadowsocks 2022 cipher %q: xray-core multi-user mode only supports 2022-blake3-aes-128-gcm and 2022-blake3-aes-256-gcm", cipher)
+			}
+			b := make([]byte, keyLen)
+			rand.Read(b)
 			proxySetting.Users = append(proxySetting.Users, &conf.ShadowsocksUserConfig{
 				Password: base64.StdEncoding.EncodeToString(b),
 			})
 		} else {
-			proxySetting.Password = randPasswd
+			// shadowsocks must have a random password
+			b := make([]byte, 32)
+			rand.Read(b)
+			proxySetting.Password = hex.EncodeToString(b)
 		}
 
 		proxySetting.NetworkList = &conf.NetworkList{"tcp", "udp"}
@@ -160,7 +172,11 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 			Host        string   `json:"address"`
 			NetworkList []string `json:"network"`
 		}{
-			Host:        "v1.mux.cool",
+			// Do not use "v1.mux.cool": xray-core intercepts that address as a
+			// mux.cool destination before routing, so the Shadowsocks-Plugin
+			// transport inbound would try to demux raw traffic as mux frames.
+			// The actual forwarding target is set by OutboundBuilder's Redirect.
+			Host:        "127.0.0.1",
 			NetworkList: []string{"tcp", "udp"},
 		}
 	default:
@@ -208,7 +224,7 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 		streamSetting.GRPCSettings = grpcSettings
 	case "httpupgrade":
 		httpupgradeSettings := &conf.HttpUpgradeConfig{
-			Headers:             nodeInfo.Headers,
+			Headers:             withoutHostHeader(nodeInfo.Headers),
 			Path:                nodeInfo.Path,
 			Host:                nodeInfo.Host,
 			AcceptProxyProtocol: acceptProxyProtocol,
@@ -327,6 +343,25 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 	inboundDetourConfig.StreamSetting = streamSetting
 
 	return inboundDetourConfig.Build()
+}
+
+// withoutHostHeader removes any Host header from a header map. xray-core's
+// HTTPUpgrade transport requires Host to be passed via HttpUpgradeConfig.Host.
+func withoutHostHeader(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for k, v := range headers {
+		if strings.EqualFold(k, "host") {
+			continue
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func getCertFile(certConfig *mylego.CertConfig) (certFile string, keyFile string, err error) {

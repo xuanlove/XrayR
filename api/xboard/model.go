@@ -172,6 +172,22 @@ func (ns *networkSettings) hostFromHeaders() string {
 	return ""
 }
 
+// headerMapWithoutHost returns headerMap without the Host entry. xray-core's
+// HTTPUpgrade transport rejects headers containing "host" and expects the Host
+// to be set through the dedicated field instead.
+func (ns *networkSettings) headerMapWithoutHost() map[string]string {
+	m := ns.headerMap()
+	for k := range m {
+		if strings.EqualFold(k, "host") {
+			delete(m, k)
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
 func (ns *networkSettings) serviceName() string {
 	if ns == nil {
 		return ""

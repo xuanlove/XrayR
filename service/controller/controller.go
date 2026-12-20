@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -35,6 +36,7 @@ type Controller struct {
 	nodeInfo     *api.NodeInfo
 	Tag          string
 	userList     *[]api.UserInfo
+	stateLock    sync.RWMutex
 	tasks        []periodicTask
 	limitedUsers map[api.UserInfo]LimitInfo
 	warnedUsers  map[api.UserInfo]int
@@ -95,8 +97,10 @@ func (c *Controller) Start() error {
 	if newNodeInfo.Port == 0 {
 		return errors.New("server port must > 0")
 	}
+	c.stateLock.Lock()
 	c.nodeInfo = newNodeInfo
-	c.Tag = c.buildNodeTag()
+	c.Tag = c.buildNodeTagFor(newNodeInfo)
+	c.stateLock.Unlock()
 
 	// Add new tag
 	err = c.addNewTag(newNodeInfo)
@@ -111,7 +115,9 @@ func (c *Controller) Start() error {
 	}
 
 	// sync controller userList
+	c.stateLock.Lock()
 	c.userList = userInfo
+	c.stateLock.Unlock()
 
 	err = c.addNewUser(userInfo, newNodeInfo)
 	if err != nil {
@@ -127,10 +133,8 @@ func (c *Controller) Start() error {
 	if !c.config.DisableGetRule {
 		if ruleList, err := c.apiClient.GetNodeRule(); err != nil {
 			c.logger.Printf("Get rule list filed: %s", err)
-		} else if len(*ruleList) > 0 {
-			if err := c.UpdateRule(c.Tag, *ruleList); err != nil {
-				c.logger.Print(err)
-			}
+		} else if err := c.UpdateRule(c.Tag, *ruleList); err != nil {
+			c.logger.Print(err)
 		}
 	}
 
@@ -163,7 +167,8 @@ func (c *Controller) Start() error {
 	)
 
 	// Check cert service in need
-	if c.nodeInfo.EnableTLS && c.config.EnableREALITY == false {
+	nodeInfoSnap, _, _ := c.snapshotState()
+	if nodeInfoSnap.EnableTLS && c.config.EnableREALITY == false {
 		c.tasks = append(c.tasks, periodicTask{
 			tag: "cert monitor",
 			Periodic: &task.Periodic{
@@ -200,13 +205,15 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		return nil
 	}
 
+	curNodeInfo, curUserList, curTag := c.snapshotState()
+
 	// First fetch Node Info
 	var nodeInfoChanged = true
 	newNodeInfo, err := c.apiClient.GetNodeInfo()
 	if err != nil {
 		if err.Error() == api.NodeNotModified {
 			nodeInfoChanged = false
-			newNodeInfo = c.nodeInfo
+			newNodeInfo = curNodeInfo
 		} else {
 			c.logger.Print(err)
 			return nil
@@ -222,33 +229,38 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 	if err != nil {
 		if err.Error() == api.UserNotModified {
 			usersChanged = false
-			newUserInfo = c.userList
+			newUserInfo = curUserList
 		} else {
 			c.logger.Print(err)
 			return nil
 		}
 	}
 
+	currentTag := curTag
 	// If nodeInfo changed
 	if nodeInfoChanged {
-		if !reflect.DeepEqual(c.nodeInfo, newNodeInfo) {
+		if !reflect.DeepEqual(curNodeInfo, newNodeInfo) {
 			// Remove old tag
-			oldTag := c.Tag
+			oldTag := curTag
 			err := c.removeOldTag(oldTag)
 			if err != nil {
 				c.logger.Print(err)
 				return nil
 			}
-			if c.nodeInfo.NodeType == "Shadowsocks-Plugin" {
-				err = c.removeOldTag(fmt.Sprintf("dokodemo-door_%s+1", c.Tag))
+			if curNodeInfo.NodeType == "Shadowsocks-Plugin" {
+				err = c.removeOldTag(fmt.Sprintf("dokodemo-door_%s+1", oldTag))
 			}
 			if err != nil {
 				c.logger.Print(err)
 				return nil
 			}
 			// Add new tag
+			newTag := c.buildNodeTagFor(newNodeInfo)
+			c.stateLock.Lock()
 			c.nodeInfo = newNodeInfo
-			c.Tag = c.buildNodeTag()
+			c.Tag = newTag
+			c.stateLock.Unlock()
+			currentTag = newTag
 			err = c.addNewTag(newNodeInfo)
 			if err != nil {
 				c.logger.Print(err)
@@ -271,10 +283,8 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 			if err.Error() != api.RuleNotModified {
 				c.logger.Printf("Get rule list filed: %s", err)
 			}
-		} else if len(*ruleList) > 0 {
-			if err := c.UpdateRule(c.Tag, *ruleList); err != nil {
-				c.logger.Print(err)
-			}
+		} else if err := c.UpdateRule(currentTag, *ruleList); err != nil {
+			c.logger.Print(err)
 		}
 	}
 
@@ -286,7 +296,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		}
 
 		// Add Limiter
-		if err := c.AddInboundLimiter(c.Tag, newNodeInfo.SpeedLimit, newUserInfo, c.config.GlobalDeviceLimitConfig); err != nil {
+		if err := c.AddInboundLimiter(currentTag, newNodeInfo.SpeedLimit, newUserInfo, c.config.GlobalDeviceLimitConfig); err != nil {
 			c.logger.Print(err)
 			return nil
 		}
@@ -294,31 +304,33 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 	} else {
 		var deleted, added []api.UserInfo
 		if usersChanged {
-			deleted, added = compareUserList(c.userList, newUserInfo)
+			deleted, added = compareUserList(curUserList, newUserInfo)
 			if len(deleted) > 0 {
 				deletedEmail := make([]string, len(deleted))
 				for i, u := range deleted {
-					deletedEmail[i] = fmt.Sprintf("%s|%s|%d", c.Tag, u.Email, u.UID)
+					deletedEmail[i] = buildUserTagWithTag(currentTag, &u)
 				}
-				err := c.removeUsers(deletedEmail, c.Tag)
+				err := c.removeUsers(deletedEmail, currentTag)
 				if err != nil {
 					c.logger.Print(err)
 				}
 			}
 			if len(added) > 0 {
-				err = c.addNewUser(&added, c.nodeInfo)
+				err = c.addNewUser(&added, newNodeInfo)
 				if err != nil {
 					c.logger.Print(err)
 				}
 				// Update Limiter
-				if err := c.UpdateInboundLimiter(c.Tag, &added); err != nil {
+				if err := c.UpdateInboundLimiter(currentTag, &added); err != nil {
 					c.logger.Print(err)
 				}
 			}
 		}
 		c.logger.Printf("%d user deleted, %d user added", len(deleted), len(added))
 	}
+	c.stateLock.Lock()
 	c.userList = newUserInfo
+	c.stateLock.Unlock()
 	return nil
 }
 
@@ -496,6 +508,10 @@ func (c *Controller) userInfoMonitor() (err error) {
 		return nil
 	}
 
+	// Take a consistent snapshot: nodeInfoMonitor may replace nodeInfo/Tag/
+	// userList concurrently.
+	_, userListSnap, tagSnap := c.snapshotState()
+
 	// Get server status
 	status, err := serverstatus.GetSystemStatus()
 	if err != nil {
@@ -525,14 +541,14 @@ func (c *Controller) userInfoMonitor() (err error) {
 			if time.Now().Unix() > limitInfo.end {
 				user.SpeedLimit = limitInfo.originSpeedLimit
 				toReleaseUsers = append(toReleaseUsers, user)
-				c.logger.Printf("User: %s Speed: %d End: nil (Unlimit)", c.buildUserTag(&user), user.SpeedLimit)
+				c.logger.Printf("User: %s Speed: %d End: nil (Unlimit)", buildUserTagWithTag(tagSnap, &user), user.SpeedLimit)
 				delete(c.limitedUsers, user)
 			} else {
-				c.logger.Printf("User: %s Speed: %d End: %s", c.buildUserTag(&user), limitInfo.currentSpeedLimit, time.Unix(c.limitedUsers[user].end, 0).Format("01-02 15:04:05"))
+				c.logger.Printf("User: %s Speed: %d End: %s", buildUserTagWithTag(tagSnap, &user), limitInfo.currentSpeedLimit, time.Unix(c.limitedUsers[user].end, 0).Format("01-02 15:04:05"))
 			}
 		}
 		if len(toReleaseUsers) > 0 {
-			if err := c.UpdateInboundLimiter(c.Tag, &toReleaseUsers); err != nil {
+			if err := c.UpdateInboundLimiter(tagSnap, &toReleaseUsers); err != nil {
 				c.logger.Print(err)
 			}
 		}
@@ -545,8 +561,8 @@ func (c *Controller) userInfoMonitor() (err error) {
 	AutoSpeedLimit := int64(c.config.AutoSpeedLimitConfig.Limit)
 	UpdatePeriodic := int64(c.config.UpdatePeriodic)
 	limitedUsers := make([]api.UserInfo, 0)
-	for _, user := range *c.userList {
-		userTag := c.buildUserTag(&user)
+	for _, user := range *userListSnap {
+		userTag := buildUserTagWithTag(tagSnap, &user)
 		up, down, upCounter, downCounter := c.getTraffic(userTag)
 		if down > 0 {
 			c.logger.Printf("Traffic counted: tag=%s up=%d down=%d", userTag, up, down)
@@ -587,7 +603,7 @@ func (c *Controller) userInfoMonitor() (err error) {
 		}
 	}
 	if len(limitedUsers) > 0 {
-		if err := c.UpdateInboundLimiter(c.Tag, &limitedUsers); err != nil {
+		if err := c.UpdateInboundLimiter(tagSnap, &limitedUsers); err != nil {
 			c.logger.Print(err)
 		}
 	}
@@ -606,7 +622,7 @@ func (c *Controller) userInfoMonitor() (err error) {
 	}
 
 	// Report Online info
-	if onlineDevice, err := c.GetOnlineDevice(c.Tag); err != nil {
+	if onlineDevice, err := c.GetOnlineDevice(tagSnap); err != nil {
 		c.logger.Print(err)
 	} else if len(*onlineDevice) > 0 {
 		if err = c.apiClient.ReportNodeOnlineUsers(onlineDevice); err != nil {
@@ -617,7 +633,7 @@ func (c *Controller) userInfoMonitor() (err error) {
 	}
 
 	// Report Illegal user
-	if detectResult, err := c.GetDetectResult(c.Tag); err != nil {
+	if detectResult, err := c.GetDetectResult(tagSnap); err != nil {
 		c.logger.Print(err)
 	} else if len(*detectResult) > 0 {
 		if err = c.apiClient.ReportIllegal(detectResult); err != nil {
@@ -630,8 +646,21 @@ func (c *Controller) userInfoMonitor() (err error) {
 	return nil
 }
 
+func (c *Controller) snapshotState() (*api.NodeInfo, *[]api.UserInfo, string) {
+	c.stateLock.RLock()
+	defer c.stateLock.RUnlock()
+	return c.nodeInfo, c.userList, c.Tag
+}
+
+func (c *Controller) buildNodeTagFor(nodeInfo *api.NodeInfo) string {
+	return fmt.Sprintf("%s_%s_%d", nodeInfo.NodeType, c.config.ListenIP, nodeInfo.Port)
+}
+
 func (c *Controller) buildNodeTag() string {
-	return fmt.Sprintf("%s_%s_%d", c.nodeInfo.NodeType, c.config.ListenIP, c.nodeInfo.Port)
+	c.stateLock.RLock()
+	nodeInfo := c.nodeInfo
+	c.stateLock.RUnlock()
+	return c.buildNodeTagFor(nodeInfo)
 }
 
 // func (c *Controller) logPrefix() string {
@@ -640,7 +669,8 @@ func (c *Controller) buildNodeTag() string {
 
 // Check Cert
 func (c *Controller) certMonitor() error {
-	if c.nodeInfo.EnableTLS && c.config.EnableREALITY == false {
+	nodeInfoSnap, _, _ := c.snapshotState()
+	if nodeInfoSnap.EnableTLS && c.config.EnableREALITY == false {
 		switch c.config.CertConfig.CertMode {
 		case "dns", "http", "tls":
 			lego, err := mylego.New(c.config.CertConfig)

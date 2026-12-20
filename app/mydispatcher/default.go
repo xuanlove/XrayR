@@ -237,9 +237,14 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*transport.Link, *tran
 }
 
 // wrapLink mirrors the official WrapLink used by DispatchLink: it wraps the
-// reader for timeout-based sniffing and applies the per-user counters and the
-// online-IP tracking.
-func (d *DefaultDispatcher) wrapLink(ctx context.Context, link *transport.Link) *transport.Link {
+// reader for timeout-based sniffing and applies the per-user limiter, counters
+// and online-IP tracking.
+//
+// VLESS (and HTTP/SOCKS/dokodemo-door/TUN) inbounds in xray-core v26 use
+// DispatchLink instead of Dispatch, so the rate limit, device limit and online
+// device bookkeeping must be applied here as well. Otherwise those inbounds
+// would bypass the limiter entirely.
+func (d *DefaultDispatcher) wrapLink(ctx context.Context, link *transport.Link) (*transport.Link, error) {
 	sessionInbound := session.InboundFromContext(ctx)
 	var user *protocol.MemoryUser
 	if sessionInbound != nil {
@@ -247,14 +252,29 @@ func (d *DefaultDispatcher) wrapLink(ctx context.Context, link *transport.Link) 
 		user = sessionInbound.User
 	}
 
-	link.Reader = &buf.TimeoutWrapperReader{Reader: link.Reader}
-
 	if user != nil && len(user.Email) > 0 {
+		bucket, ok, reject := d.Limiter.GetUserBucket(
+			sessionInbound.Tag, user.Email, sessionInbound.Source.Address.IP().String())
+		if reject {
+			errors.LogWarning(ctx, "Devices reach the limit: ", user.Email)
+			common.Close(link.Writer)
+			common.Interrupt(link.Reader)
+			return nil, newError("Devices reach the limit: ", user.Email)
+		}
+
+		timeoutReader := &buf.TimeoutWrapperReader{Reader: link.Reader}
+		if ok {
+			link.Reader = d.Limiter.RateTimeoutReader(timeoutReader, bucket)
+			link.Writer = d.Limiter.RateWriter(link.Writer, bucket)
+		} else {
+			link.Reader = timeoutReader
+		}
+
 		p := d.policy.ForLevel(user.Level)
 		if p.Stats.UserUplink {
 			name := "user>>>" + user.Email + ">>>traffic>>>uplink"
 			if c, _ := d.stats.GetOrRegisterCounter(name); c != nil {
-				link.Reader.(*buf.TimeoutWrapperReader).Counter = c
+				timeoutReader.Counter = c
 			}
 		}
 		if p.Stats.UserDownlink {
@@ -269,9 +289,11 @@ func (d *DefaultDispatcher) wrapLink(ctx context.Context, link *transport.Link) 
 		if p.Stats.UserOnline {
 			trackOnlineIP(ctx, d.stats, user.Email, sessionInbound.Source.Address.String())
 		}
+	} else {
+		link.Reader = &buf.TimeoutWrapperReader{Reader: link.Reader}
 	}
 
-	return link
+	return link, nil
 }
 
 func trackOnlineIP(ctx context.Context, sm stats.Manager, email, ip string) {
@@ -400,7 +422,10 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 		content = new(session.Content)
 		ctx = session.ContextWithContent(ctx, content)
 	}
-	outbound = d.wrapLink(ctx, outbound)
+	outbound, err := d.wrapLink(ctx, outbound)
+	if err != nil {
+		return err
+	}
 	sniffingRequest := content.SniffingRequest
 	if !sniffingRequest.Enabled {
 		d.routedDispatch(ctx, outbound, destination)

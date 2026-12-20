@@ -8,15 +8,19 @@ import (
 )
 
 type Config struct {
-	ListenIP                  string                           `mapstructure:"ListenIP"`
-	SendIP                    string                           `mapstructure:"SendIP"`
-	UpdatePeriodic            int                              `mapstructure:"UpdatePeriodic"`
-	CertConfig                *mylego.CertConfig               `mapstructure:"CertConfig"`
-	EnableDNS                 bool                             `mapstructure:"EnableDNS"`
-	DNSType                   string                           `mapstructure:"DNSType"`
-	DisableUploadTraffic      bool                             `mapstructure:"DisableUploadTraffic"`
-	DisableGetRule            bool                             `mapstructure:"DisableGetRule"`
-	EnableProxyProtocol       bool                             `mapstructure:"EnableProxyProtocol"`
+	ListenIP             string             `mapstructure:"ListenIP"`
+	SendIP               string             `mapstructure:"SendIP"`
+	UpdatePeriodic       int                `mapstructure:"UpdatePeriodic"`
+	CertConfig           *mylego.CertConfig `mapstructure:"CertConfig"`
+	EnableDNS            bool               `mapstructure:"EnableDNS"`
+	DNSType              string             `mapstructure:"DNSType"`
+	DisableUploadTraffic bool               `mapstructure:"DisableUploadTraffic"`
+	DisableGetRule       bool               `mapstructure:"DisableGetRule"`
+	EnableProxyProtocol  bool               `mapstructure:"EnableProxyProtocol"`
+	// AllowPrivateOutbound allows the freedom outbound to dial private,
+	// loopback and LAN destinations. xray-core v26 blocks those targets by
+	// default for proxy inbounds; keep false unless internal proxying is needed.
+	AllowPrivateOutbound      bool                             `mapstructure:"AllowPrivateOutbound"`
 	EnableFallback            bool                             `mapstructure:"EnableFallback"`
 	DisableIVCheck            bool                             `mapstructure:"DisableIVCheck"`
 	DisableSniffing           bool                             `mapstructure:"DisableSniffing"`

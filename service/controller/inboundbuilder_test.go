@@ -6,8 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/xtls/xray-core/proxy/dokodemo"
+	"github.com/xtls/xray-core/proxy/freedom"
+	ss2022 "github.com/xtls/xray-core/proxy/shadowsocks_2022"
 	vlessinbound "github.com/xtls/xray-core/proxy/vless/inbound"
 
 	"github.com/XrayR-project/XrayR/api"
@@ -277,6 +281,150 @@ func TestBuildPanelReality(t *testing.T) {
 	}
 	if ib == nil {
 		t.Fatal("inbound config is nil")
+	}
+}
+
+// TestBuildSS2022AES128KeyLength verifies the SS2022 placeholder user key has
+// the cipher's required length (16 bytes for aes-128-gcm).
+func TestBuildSS2022AES128KeyLength(t *testing.T) {
+	serverKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 16))
+	nodeInfo := &api.NodeInfo{
+		NodeType:          "Shadowsocks",
+		NodeID:            1,
+		Port:              1145,
+		TransportProtocol: "tcp",
+		CypherMethod:      "2022-blake3-aes-128-gcm",
+		ServerKey:         serverKey,
+	}
+	ib, err := InboundBuilder(&Config{}, nodeInfo, "test_tag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := ib.ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, ok := msg.(*ss2022.MultiUserServerConfig)
+	if !ok {
+		t.Fatalf("unexpected settings type: %T", msg)
+	}
+	if len(cfg.Users) != 1 {
+		t.Fatalf("expected 1 placeholder user, got %d", len(cfg.Users))
+	}
+	accMsg, err := cfg.Users[0].Account.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, ok := accMsg.(*ss2022.Account)
+	if !ok {
+		t.Fatalf("unexpected account type: %T", accMsg)
+	}
+	key, err := base64.StdEncoding.DecodeString(acc.Key)
+	if err != nil || len(key) != 16 {
+		t.Fatalf("expected 16-byte SS2022 user key, got len=%d err=%v", len(key), err)
+	}
+}
+
+// TestBuildSS2022ChachaRejected verifies the unsupported multi-user chacha20
+// cipher fails fast with a clear error.
+func TestBuildSS2022ChachaRejected(t *testing.T) {
+	nodeInfo := &api.NodeInfo{
+		NodeType:          "Shadowsocks",
+		NodeID:            1,
+		Port:              1145,
+		TransportProtocol: "tcp",
+		CypherMethod:      "2022-blake3-chacha20-poly1305",
+		ServerKey:         base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x22}, 32)),
+	}
+	_, err := InboundBuilder(&Config{}, nodeInfo, "test_tag")
+	if err == nil || !strings.Contains(err.Error(), "unsupported Shadowsocks 2022 cipher") {
+		t.Fatalf("expected unsupported cipher error, got %v", err)
+	}
+}
+
+// TestBuildDokodemoDoorNotMuxCool verifies the Shadowsocks-Plugin transport
+// inbound does not target v1.mux.cool (which xray-core intercepts as mux).
+func TestBuildDokodemoDoorNotMuxCool(t *testing.T) {
+	nodeInfo := &api.NodeInfo{
+		NodeType:          "dokodemo-door",
+		NodeID:            1,
+		Port:              1145,
+		TransportProtocol: "tcp",
+	}
+	ib, err := InboundBuilder(&Config{}, nodeInfo, "test_tag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := ib.ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, ok := msg.(*dokodemo.Config)
+	if !ok {
+		t.Fatalf("unexpected settings type: %T", msg)
+	}
+	addr := cfg.GetRewriteAddress().AsAddress().String()
+	if addr != "127.0.0.1" {
+		t.Fatalf("expected dokodemo-door rewrite address 127.0.0.1, got %q", addr)
+	}
+}
+
+// TestBuildHTTPUpgradeStripsHostHeader verifies HTTPUpgrade headers containing
+// Host no longer fail xray-core's config validation.
+func TestBuildHTTPUpgradeStripsHostHeader(t *testing.T) {
+	nodeInfo := &api.NodeInfo{
+		NodeType:          "Vless",
+		NodeID:            1,
+		Port:              1145,
+		TransportProtocol: "httpupgrade",
+		Path:              "/up",
+		Host:              "up.example.com",
+		Headers:           map[string]string{"Host": "up.example.com", "X-Extra": "1"},
+	}
+	ib, err := InboundBuilder(&Config{}, nodeInfo, "test_tag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ib == nil {
+		t.Fatal("inbound config is nil")
+	}
+}
+
+// TestOutboundBuilderAllowPrivateOutbound verifies the opt-in freedom final
+// rule for private/LAN targets.
+func TestOutboundBuilderAllowPrivateOutbound(t *testing.T) {
+	nodeInfo := &api.NodeInfo{NodeType: "Vless", NodeID: 1, Port: 1145}
+
+	ob, err := OutboundBuilder(&Config{SendIP: "0.0.0.0", AllowPrivateOutbound: true}, nodeInfo, "tag1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := ob.ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc, ok := msg.(*freedom.Config)
+	if !ok {
+		t.Fatalf("unexpected settings type: %T", msg)
+	}
+	if len(fc.FinalRules) != 1 || fc.FinalRules[0].Action != freedom.RuleAction_Allow {
+		t.Fatalf("expected allow final rule, got %+v", fc.FinalRules)
+	}
+
+	ob, err = OutboundBuilder(&Config{SendIP: "0.0.0.0"}, nodeInfo, "tag2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err = ob.ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc, ok = msg.(*freedom.Config)
+	if !ok {
+		t.Fatalf("unexpected settings type: %T", msg)
+	}
+	if len(fc.FinalRules) != 0 {
+		t.Fatalf("expected no final rules by default, got %+v", fc.FinalRules)
 	}
 }
 

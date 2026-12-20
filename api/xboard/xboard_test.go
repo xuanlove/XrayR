@@ -739,3 +739,52 @@ func TestGetNodeRuleWithLocalList(t *testing.T) {
 		t.Fatalf("unexpected local rule: %+v", (*rules)[0])
 	}
 }
+
+func TestGetNodeInfoHTTPUpgradeHeadersHostStripped(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `{
+			"protocol": "vless",
+			"server_port": 443,
+			"network": "httpupgrade",
+			"networkSettings": {
+				"path": "/up",
+				"host": "up.example.com",
+				"headers": {"Host": ["up.example.com"], "X-Extra": "1"}
+			},
+			"tls": 1
+		}`, "")
+	}, func(c *api.Config) { c.NodeType = "Vless" })
+
+	nodeInfo, err := client.GetNodeInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nodeInfo.Host != "up.example.com" || nodeInfo.Path != "/up" {
+		t.Fatalf("unexpected host/path: %q %q", nodeInfo.Host, nodeInfo.Path)
+	}
+	if _, ok := nodeInfo.Headers["Host"]; ok {
+		t.Fatalf("Host must not be present in HTTPUpgrade headers: %v", nodeInfo.Headers)
+	}
+	if nodeInfo.Headers["X-Extra"] != "1" {
+		t.Fatalf("unexpected headers: %v", nodeInfo.Headers)
+	}
+}
+
+func TestReportEndpointsRejectInvalidJSON(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html>bad gateway</html>")
+	}, nil)
+
+	traffic := []api.UserTraffic{{UID: 1, Upload: 1, Download: 2}}
+	if err := client.ReportUserTraffic(&traffic); err == nil || !strings.Contains(err.Error(), "invalid json response") {
+		t.Fatalf("expected invalid json error for push, got %v", err)
+	}
+	online := []api.OnlineUser{{UID: 1, IP: "1.1.1.1"}}
+	if err := client.ReportNodeOnlineUsers(&online); err == nil || !strings.Contains(err.Error(), "invalid json response") {
+		t.Fatalf("expected invalid json error for alive, got %v", err)
+	}
+	if err := client.ReportNodeStatus(&api.NodeStatus{}); err == nil || !strings.Contains(err.Error(), "invalid json response") {
+		t.Fatalf("expected invalid json error for status, got %v", err)
+	}
+}

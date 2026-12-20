@@ -163,7 +163,11 @@ func (c *APIClient) parseResponse(res *resty.Response, path string, err error) (
 		return nil, fmt.Errorf("request %s failed: %s", c.assembleURL(path), res.String())
 	}
 
-	return res.Body(), nil
+	body := res.Body()
+	if !json.Valid(body) {
+		return nil, fmt.Errorf("request %s failed: invalid json response: %s", c.assembleURL(path), string(body))
+	}
+	return body, nil
 }
 
 func (c *APIClient) currentConfig() *serverConfig {
@@ -304,7 +308,7 @@ func (s *serverConfig) streamInfo() (*streamInfo, error) {
 			if si.host == "" {
 				si.host = ns.hostFromHeaders()
 			}
-			si.headers = ns.headerMap()
+			si.headers = ns.headerMapWithoutHost()
 		}
 	case "xhttp", "splithttp":
 		si.network = "splithttp"

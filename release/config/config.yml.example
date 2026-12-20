@@ -12,6 +12,10 @@ ConnectionConfig:
   UplinkOnly: 2 # Time limit when the connection downstream is closed, Second
   DownlinkOnly: 4 # Time limit when the connection is closed after the uplink is closed, Second
   BufferSize: 64 # The internal cache size of each connection, kB
+# Xboard notes: base_config push/pull intervals are not applied (set UpdatePeriodic to match),
+# panel cert_config/custom_outbounds/custom_routes are not consumed (configure CertConfig and
+# custom config files locally), cross-node per-user device_limit requires GlobalDeviceLimitConfig,
+# supported node protocols are vmess/vless/trojan/shadowsocks (SS2022: aes-128/256-gcm only).
 Nodes:
   - PanelType: "SSpanel" # Panel type: SSpanel, NewV2board, Xboard, PMpanel, Proxypanel, V2RaySocks, GoV2Panel, BunPanel
     ApiConfig:
@@ -29,17 +33,20 @@ Nodes:
     ControllerConfig:
       ListenIP: 0.0.0.0 # IP address you want to listen
       SendIP: 0.0.0.0 # IP address you want to send pacakage
-      UpdatePeriodic: 60 # Time to update the nodeinfo, how many sec.
+      UpdatePeriodic: 60 # Time to update the nodeinfo, how many sec. Xboard: set this manually to match panel push/pull interval.
       EnableDNS: false # Use custom DNS config, Please ensure that you set the dns.json well
       DNSType: AsIs # AsIs, UseIP, UseIPv4, UseIPv6, DNS strategy
       EnableProxyProtocol: false # Only works for WebSocket and TCP
+      # xray-core v26 freedom outbound blocks private/loopback/LAN targets by default.
+      # Set true only when users need to access internal/private destinations through the proxy.
+      AllowPrivateOutbound: false
       AutoSpeedLimitConfig:
         Limit: 0 # Warned speed. Set to 0 to disable AutoSpeedLimit (mbps)
         WarnTimes: 0 # After (WarnTimes) consecutive warnings, the user will be limited. Set to 0 to punish overspeed user immediately.
         LimitSpeed: 0 # The speedlimit of a limited user (unit: mbps)
         LimitDuration: 0 # How many minutes will the limiting last (unit: minute)
       GlobalDeviceLimitConfig:
-        Enable: false # Enable the global device limit of a user
+        Enable: false # Enable the global device limit of a user (Xboard: required for cross-node device_limit)
         RedisNetwork: tcp # Redis protocol, tcp or unix
         RedisAddr: 127.0.0.1:6379 # Redis server address, or unix socket path
         RedisUsername: # Redis username
@@ -94,7 +101,7 @@ Nodes:
         Enable: false
         Listen: 127.0.0.1:9090 # Loopback only; exposes /debug/vars and /debug/pprof/
       CertConfig:
-        CertMode: dns # Option about how to get certificate: none, file, http, tls, dns. Choose "none" will forcedly disable the tls config.
+        CertMode: dns # Option about how to get certificate: none, file, http, tls, dns. Choose "none" will forcedly disable the tls config. Xboard panel cert_config is ignored; configure certificates here.
         CertDomain: "node1.test.com" # Domain to cert
         CertFile: /etc/XrayR/cert/node1.test.com.cert # Provided if the CertMode is file
         KeyFile: /etc/XrayR/cert/node1.test.com.key
