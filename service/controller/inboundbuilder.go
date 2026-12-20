@@ -20,6 +20,10 @@ import (
 	"github.com/XrayR-project/XrayR/common/mylego"
 )
 
+// pqePrefix is the mandatory prefix of VLESS post-quantum encryption strings
+// understood by xray-core (mlkem768x25519plus.<mode>.<from>-<to>s.<padding>).
+const pqePrefix = "mlkem768x25519plus."
+
 // InboundBuilder build Inbound config for different protocol
 func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.InboundHandlerConfig, error) {
 	inboundDetourConfig := &conf.InboundDetourConfig{}
@@ -63,12 +67,23 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 			protocol = "vless"
 			// Determine decryption string: PQE overrides "none" when enabled.
 			// PQE requires a full mlkem768x25519plus string with padding material;
-			// operators must provide it via PQEConfig.Decryption (and a matching
-			// Encryption for users). XrayR does not fabricate key material.
+			// operators must provide both Decryption (inbound) and Encryption (users).
+			// XrayR does not fabricate key material, and an inbound that requires PQE
+			// while its users carry no Encryption string would silently break every
+			// user, so both values are validated here.
 			decryption := "none"
 			if config.PQEConfig != nil && config.PQEConfig.Enable {
 				if config.PQEConfig.Decryption == "" {
-					return nil, errors.New("PQEConfig enabled but Decryption is empty; provide a full mlkem768x25519plus string")
+					return nil, errors.New("PQEConfig is enabled but Decryption is empty; provide a full mlkem768x25519plus string")
+				}
+				if config.PQEConfig.Encryption == "" {
+					return nil, errors.New("PQEConfig is enabled but Encryption is empty; provide a full mlkem768x25519plus string compatible with Decryption")
+				}
+				if !strings.HasPrefix(config.PQEConfig.Decryption, pqePrefix) {
+					return nil, fmt.Errorf("PQEConfig.Decryption must start with %q, got %q", pqePrefix, config.PQEConfig.Decryption)
+				}
+				if !strings.HasPrefix(config.PQEConfig.Encryption, pqePrefix) {
+					return nil, fmt.Errorf("PQEConfig.Encryption must start with %q, got %q", pqePrefix, config.PQEConfig.Encryption)
 				}
 				decryption = config.PQEConfig.Decryption
 			}

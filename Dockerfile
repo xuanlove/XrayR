@@ -1,8 +1,13 @@
 # Build go
-FROM golang:1.25.3-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /app
 COPY . .
 ENV CGO_ENABLED=0
+# Use the authoritative module proxy by default; third-party mirrors may serve
+# content that does not match go.sum. Override with:
+#   docker build --build-arg GOPROXY=https://your-mirror,direct .
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 RUN go mod download
 RUN go build -v -o XrayR -trimpath -ldflags "-s -w -buildid="
 

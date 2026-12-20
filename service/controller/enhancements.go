@@ -3,12 +3,25 @@ package controller
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"net"
 
 	"github.com/xtls/xray-core/infra/conf"
-
-	"github.com/XrayR-project/XrayR/api"
 )
+
+// IsLoopbackListen reports whether the given listen address only binds to the
+// loopback interface. The metrics app of xray-core exposes /debug/pprof and
+// /debug/vars, so it must never be bound to a public address.
+func IsLoopbackListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
 
 // addTUNInbound registers a TUN inbound handler when TUNConfig is enabled.
 // Introduced in Xray-core v26.1.23. The TUN inbound allows transparent
@@ -45,36 +58,11 @@ func (c *Controller) addTUNInbound() error {
 	return c.addInbound(inboundConfig)
 }
 
-// buildProcessRules precompiles the process-name/path reject list into
-// api.DetectRule entries. Xray-core v26.1.23+ supports a "process" routing
-// rule; XrayR reuses the rule manager to reject matched processes at the
-// dispatcher layer for audit consistency.
-func (c *Controller) buildProcessRules() []api.DetectRule {
-	pc := c.config.ProcessRouteConfig
-	if pc == nil || !pc.Enable {
-		return nil
-	}
-	rules := make([]api.DetectRule, 0, len(pc.RejectNames)+len(pc.RejectPaths))
-	for i, name := range pc.RejectNames {
-		rules = append(rules, api.DetectRule{
-			ID:      -(i + 1),
-			Pattern: regexp.MustCompile(regexp.QuoteMeta(name)),
-		})
-	}
-	for i, p := range pc.RejectPaths {
-		rules = append(rules, api.DetectRule{
-			ID:      -(len(pc.RejectNames) + i + 1),
-			Pattern: regexp.MustCompile(regexp.QuoteMeta(p)),
-		})
-	}
-	return rules
-}
-
-// startMetricsServer logs the intended metrics endpoint. xray-core's app/metrics
-// is registered via cmd/distro/all and configured through the core Config; the
-// actual HTTP listener is owned by xray-core's metrics app. XrayR exposes the
-// Listen/Path through config so operators know where to scrape, and the metrics
-// app picks up its tag from the core instance's policy/stats managers.
+// startMetricsServer validates the metrics configuration. The actual HTTP
+// listener is owned by xray-core's app/metrics, which is registered in
+// panel.loadCore. Note that xray-core v26.9.30's metrics app only serves
+// /debug/vars (expvar) and /debug/pprof/* — there is no Prometheus /metrics
+// endpoint.
 func (c *Controller) startMetricsServer() error {
 	mc := c.config.MetricsConfig
 	if mc == nil || !mc.Enable {
@@ -83,13 +71,11 @@ func (c *Controller) startMetricsServer() error {
 	if mc.Listen == "" {
 		return fmt.Errorf("MetricsConfig enabled but Listen is empty")
 	}
-	// The metrics app is started by xray-core itself; we only validate config
-	// here and rely on the core instance to serve /metrics on mc.Listen.
-	path := mc.Path
-	if path == "" {
-		path = "/metrics"
+	if !IsLoopbackListen(mc.Listen) {
+		return fmt.Errorf("MetricsConfig.Listen %q is not a loopback address; "+
+			"the metrics app exposes /debug/pprof and /debug/vars and must not be publicly reachable", mc.Listen)
 	}
-	c.logger.Printf("Metrics endpoint configured: http://%s%s", mc.Listen, path)
+	c.logger.Printf("Metrics app enabled on http://%s (endpoints: /debug/vars, /debug/pprof/)", mc.Listen)
 	return nil
 }
 
@@ -107,17 +93,6 @@ func (c *Controller) applyEnhancements() {
 	if c.config.MetricsConfig != nil && c.config.MetricsConfig.Enable {
 		if err := c.startMetricsServer(); err != nil {
 			c.logger.Printf("Metrics server failed: %s", err)
-		}
-	}
-
-	// Process rules augment the existing audit rule set.
-	if c.config.ProcessRouteConfig != nil && c.config.ProcessRouteConfig.Enable {
-		if rules := c.buildProcessRules(); len(rules) > 0 {
-			if err := c.UpdateRule(c.Tag, rules); err != nil {
-				c.logger.Printf("Process route rules failed: %s", err)
-			} else {
-				c.logger.Printf("Process route rules registered (%d)", len(rules))
-			}
 		}
 	}
 }

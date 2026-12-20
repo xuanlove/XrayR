@@ -4,7 +4,6 @@ package limiter
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -224,14 +223,27 @@ func (l *Limiter) GetUserBucket(tag string, email string, ip string) (limiter *r
 	}
 }
 
+// globalLimitKey builds the cache key used for the global online-IP set.
+//
+// The per-connection email has the form "<inboundTag>|<email>|<uid>". The node
+// tag must be stripped so that all nodes of a panel share one set per user;
+// the device limit must NOT be part of the key, otherwise nodes configured with
+// different limits would silently stop sharing state.
+func globalLimitKey(email string) string {
+	parts := strings.Split(email, "|")
+	if len(parts) >= 3 {
+		return strings.Join(parts[len(parts)-2:], "|") // "<email>|<uid>"
+	}
+	return email
+}
+
 // Global device limit
 func globalLimit(inboundInfo *InboundInfo, email string, uid int, ip string, deviceLimit int) bool {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(inboundInfo.GlobalLimit.config.Timeout)*time.Second)
 	defer cancel()
 
-	// reformat email for unique key
-	uniqueKey := strings.Replace(email, inboundInfo.Tag, strconv.Itoa(deviceLimit), 1)
+	uniqueKey := globalLimitKey(email)
 
 	v, err := inboundInfo.GlobalLimit.globalOnlineIP.Get(ctx, uniqueKey, new(map[string]int))
 	if err != nil {
@@ -245,16 +257,19 @@ func globalLimit(inboundInfo *InboundInfo, email string, uid int, ip string, dev
 	}
 
 	ipMap := v.(*map[string]int)
-	// Reject device reach limit directly
-	if deviceLimit > 0 && len(*ipMap) > deviceLimit {
+	// Already known device: never rejected, it is part of the current set.
+	if _, ok := (*ipMap)[ip]; ok {
+		return false
+	}
+
+	// New device: reject as soon as the limit is reached (checked before the
+	// insert, so exactly deviceLimit devices are allowed).
+	if deviceLimit > 0 && len(*ipMap) >= deviceLimit {
 		return true
 	}
 
-	// If the ip is not in cache
-	if _, ok := (*ipMap)[ip]; !ok {
-		(*ipMap)[ip] = uid
-		go pushIP(inboundInfo, uniqueKey, ipMap)
-	}
+	(*ipMap)[ip] = uid
+	go pushIP(inboundInfo, uniqueKey, ipMap)
 
 	return false
 }

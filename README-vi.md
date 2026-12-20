@@ -31,11 +31,11 @@ Dự án này chỉ là học tập, phát triển và bảo trì cá nhân củ
 * Hỗ trợ mã hóa hậu lượng tử VLESS (PQE, mlkem768x25519plus).
 * Hỗ trợ truyền tải mở rộng XHTTP/SplitHTTP (Mode, XPaddingObfs, NoGRPCHeader, Xmux, v.v.).
 * Hỗ trợ TUN inbound để proxy trong suốt trên máy chủ node.
-* Hỗ trợ quy tắc định tuyến/kiểm toán dựa trên tên tiến trình.
+* Hỗ trợ định tuyến theo tiến trình thông qua quy tắc `process` của nhân trong `RouteConfigPath`.
 * Hỗ trợ một instance kết nối nhiều panel, nhiều node, không cần khởi động lại nhiều lần.
 * Hỗ trợ giới hạn IP trực tuyến cục bộ + toàn cục (Redis).
 * Hỗ trợ giới hạn tốc độ cấp cổng node và cấp người dùng, cùng với tự động giới hạn tốc độ khi vượt tốc.
-* Hỗ trợ Prometheus metrics endpoint.
+* Hỗ trợ các endpoint gỡ lỗi app/metrics của xray-core (`/debug/vars`, `/debug/pprof/`, chỉ loopback).
 * Cấu hình đơn giản và rõ ràng; sửa đổi cấu hình sẽ tự động khởi động lại instance.
 * Dễ dàng biên dịch và nâng cấp, có thể nhanh chóng theo sát các tính năng mới của Xray-core.
 
@@ -60,8 +60,7 @@ Dự án này chỉ là học tập, phát triển và bảo trì cá nhân củ
 | VLESS PQE (Mã hóa hậu lượng tử) | √ | — | — | — |
 | Truyền tải mở rộng XHTTP | √ | √ | √ | √ |
 | TUN inbound | √ | √ | √ | √ |
-| Định tuyến/kiểm toán theo tên tiến trình | √ | √ | √ | √ |
-| Prometheus Metrics | √ | √ | √ | √ |
+| Endpoint gỡ lỗi app/metrics | √ | √ | √ | √ |
 
 ## Hỗ trợ Panel
 
@@ -101,28 +100,29 @@ Các tùy chọn sau được đặt dưới `ControllerConfig` của mỗi mụ
 
 ```yaml
       # Mã hóa hậu lượng tử VLESS (Xray-core v26.6.22+, mlkem768x25519plus)
-      # Chỉ có hiệu lực trên VLESS inbound. Yêu cầu chuỗi PQE đầy đủ (có padding).
+      # Chỉ có hiệu lực trên VLESS inbound. Khi bật, CẢ Decryption và Encryption
+      # đều phải là chuỗi PQE đầy đủ (có padding); nếu thiếu node sẽ từ chối khởi động
+      # (thiếu Encryption sẽ làm hỏng toàn bộ người dùng).
       PQEConfig:
         Enable: false
-        Decryption: # Định dạng: mlkem768x25519plus.<mode>.<from>-<to>s.<base64 padding>
-        Encryption: # Phải tương thích với Decryption
+        Decryption: # Bắt buộc. Định dạng: mlkem768x25519plus.<mode>.<from>-<to>s.<base64 padding>
+        Encryption: # Bắt buộc, phải tương thích với Decryption
       # TUN inbound (Xray-core v26.1.23+) để proxy trong suốt trên máy chủ node
       TUNConfig:
         Enable: false
         Name: tun0
         Tag: # Tùy chọn, mặc định tun_<nodeTag>
         Settings: {} # JSON thô chuyển tiếp cho TUN inbound của xray-core
-      # Quy tắc định tuyến/kiểm toán theo tên tiến trình (Xray-core v26.1.23+)
-      ProcessRouteConfig:
-        Enable: false
-        RejectNames: # Danh sách tên tiến trình cần từ chối, ví dụ ["BitTorrent", "Thunder"]
-        RejectPaths: # Danh sách đường dẫn tệp thực thi cần từ chối
-      # Prometheus metrics endpoint (Xray-core app/metrics)
+      # Trình lắng nghe app/metrics của xray-core (ứng dụng cấp nhân, node bật đầu tiên được dùng).
+      # LƯU Ý: v26.9.30 chỉ phục vụ /debug/vars (expvar) và /debug/pprof/* —
+      # KHÔNG có endpoint Prometheus /metrics. Listen phải là địa chỉ loopback,
+      # nếu không ứng dụng sẽ không được đăng ký.
       MetricsConfig:
         Enable: false
         Listen: 127.0.0.1:9090
-        Path: /metrics
 ```
+
+> Để định tuyến theo tên/đường dẫn tiến trình, hãy dùng quy tắc `process` của nhân trong cấu hình định tuyến `RouteConfigPath`.
 
 ## Thanks
 

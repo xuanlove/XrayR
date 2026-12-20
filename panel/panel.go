@@ -8,7 +8,6 @@ import (
 	"dario.cat/mergo"
 	"github.com/r3labs/diff/v2"
 	log "github.com/sirupsen/logrus"
-	"github.com/xtls/xray-core/app/dispatcher"
 	"github.com/xtls/xray-core/app/proxyman"
 	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/common/serial"
@@ -137,10 +136,13 @@ func (p *Panel) loadCore(panelConfig *Config) *core.Instance {
 	corePolicyConfig.Levels = map[uint32]*conf.Policy{0: levelPolicyConfig}
 	policyConfig, _ := corePolicyConfig.Build()
 	// Build Core Config
+	// NOTE: the official dispatcher app must NOT be registered here. XrayR's
+	// mydispatcher registers itself under routing.DispatcherType() and therefore
+	// replaces the official dispatcher; registering both would let the official
+	// one win and silently disable rate limiting, device limiting and audit rules.
 	config := &core.Config{
 		App: []*serial.TypedMessage{
 			serial.ToTypedMessage(coreLogConfig.Build()),
-			serial.ToTypedMessage(&dispatcher.Config{}),
 			serial.ToTypedMessage(&mydispatcher.Config{}),
 			serial.ToTypedMessage(&stats.Config{}),
 			serial.ToTypedMessage(&proxyman.InboundConfig{}),
@@ -153,28 +155,39 @@ func (p *Panel) loadCore(panelConfig *Config) *core.Instance {
 		Outbound: outBoundConfig,
 	}
 
-	// Register Prometheus metrics app if any node enables it.
-	// Metrics is a core-level app; XrayR scans all node configs and uses the
-	// first enabled MetricsConfig as the source of truth.
+	// Register xray-core's app/metrics if any node enables it.
+	// Metrics is a core-level app; the first node with MetricsConfig.Enable wins.
+	// xray-core v26.9.30 serves /debug/vars (expvar) and /debug/pprof/* only —
+	// there is no Prometheus /metrics endpoint — so the listener is restricted
+	// to loopback addresses.
 	for _, nc := range panelConfig.NodesConfig {
-		if mc := nc.ControllerConfig.MetricsConfig; mc != nil && mc.Enable && mc.Listen != "" {
-			path := mc.Path
-			if path == "" {
-				path = "/metrics"
-			}
-			metricsConf := &conf.MetricsConfig{
-				Tag:    "xrayr_metrics",
-				Listen: mc.Listen,
-			}
-			metricsApp, err := metricsConf.Build()
-			if err != nil {
-				log.Warnf("Failed to build metrics config: %s", err)
-			} else {
-				config.App = append(config.App, serial.ToTypedMessage(metricsApp))
-				log.Printf("Prometheus metrics enabled on http://%s%s", mc.Listen, path)
-			}
+		if nc == nil || nc.ControllerConfig == nil {
+			continue
+		}
+		mc := nc.ControllerConfig.MetricsConfig
+		if mc == nil || !mc.Enable {
+			continue
+		}
+		if mc.Listen == "" {
+			log.Warnf("MetricsConfig is enabled but Listen is empty; metrics app not registered")
 			break
 		}
+		if !controller.IsLoopbackListen(mc.Listen) {
+			log.Warnf("MetricsConfig.Listen %q is not a loopback address; metrics app not registered "+
+				"(it would expose /debug/pprof and /debug/vars)", mc.Listen)
+			break
+		}
+		metricsApp, err := (&conf.MetricsConfig{
+			Tag:    "xrayr_metrics",
+			Listen: mc.Listen,
+		}).Build()
+		if err != nil {
+			log.Warnf("Failed to build metrics config: %s", err)
+		} else {
+			config.App = append(config.App, serial.ToTypedMessage(metricsApp))
+			log.Printf("Metrics app enabled on http://%s (endpoints: /debug/vars, /debug/pprof/)", mc.Listen)
+		}
+		break
 	}
 	server, err := core.New(config)
 	if err != nil {

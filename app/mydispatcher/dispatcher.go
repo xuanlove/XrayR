@@ -3,10 +3,18 @@ package mydispatcher
 
 //go:generate go run github.com/xtls/xray-core/common/errors/errorgen
 
-// Type returns the feature type token for the custom dispatcher feature.
-// It intentionally differs from routing.DispatcherType() to avoid replacing
-// the core dispatcher and causing type assertion panics in xray-core.
+import "github.com/xtls/xray-core/features/routing"
+
+// Type returns the feature type token used to register this dispatcher.
+//
+// It intentionally returns routing.DispatcherType() so that XrayR's dispatcher
+// REPLACES the official one: every proxy resolves its dispatcher through
+// routing.DispatcherType(), and xray-core performs no concrete type assertion
+// on the dispatcher feature (verified against v26.9.30). Registering under a
+// private token would leave the official dispatcher in charge of the traffic
+// and silently disable XrayR's rate limiting, device limiting and audit rules.
+//
+// Consumers should access it with server.GetFeature(mydispatcher.Type()).
 func Type() interface{} {
-	// Consumers should use server.GetFeature(mydispatcher.Type()) to access it.
-	return (*DefaultDispatcher)(nil)
+	return routing.DispatcherType()
 }

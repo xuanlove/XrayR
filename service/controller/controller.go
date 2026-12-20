@@ -60,6 +60,13 @@ func New(server *core.Instance, api api.API, config *Config, panelType string) *
 		"Type": api.Describe().NodeType,
 		"ID":   api.Describe().NodeID,
 	})
+	// The dispatcher feature must be XrayR's own implementation, otherwise rate
+	// limiting, device limiting and audit rules would silently not be applied.
+	dispatcherFeature, ok := server.GetFeature(mydispatcher.Type()).(*mydispatcher.DefaultDispatcher)
+	if !ok {
+		logger.Panicf("XrayR dispatcher is not registered in the core instance; " +
+			"make sure mydispatcher replaces the official dispatcher app")
+	}
 	controller := &Controller{
 		server:     server,
 		config:     config,
@@ -69,7 +76,7 @@ func New(server *core.Instance, api api.API, config *Config, panelType string) *
 		obm:        server.GetFeature(outbound.ManagerType()).(outbound.Manager),
 		stm:        server.GetFeature(stats.ManagerType()).(stats.Manager),
 		pm:         server.GetFeature(policy.ManagerType()).(policy.Manager),
-		dispatcher: server.GetFeature(mydispatcher.Type()).(*mydispatcher.DefaultDispatcher),
+		dispatcher: dispatcherFeature,
 		startAt:    time.Now(),
 		logger:     logger,
 	}
@@ -127,7 +134,7 @@ func (c *Controller) Start() error {
 		}
 	}
 
-	// Apply v26.x enhancements: TUN inbound, Prometheus metrics, process routing rules.
+	// Apply v26.x enhancements: TUN inbound and the app/metrics listener.
 	c.applyEnhancements()
 
 	// Init AutoSpeedLimitConfig

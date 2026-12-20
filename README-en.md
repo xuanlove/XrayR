@@ -31,11 +31,11 @@ This project is just my personal learning, development and maintenance. I do not
 * Supports VLESS Post-Quantum Encryption (PQE, mlkem768x25519plus).
 * Supports XHTTP/SplitHTTP extended transport (Mode, XPaddingObfs, NoGRPCHeader, Xmux, etc.).
 * Supports TUN inbound for transparent proxying on the node host.
-* Supports process-name based routing/audit rules.
+* Supports process-based routing through the core `process` rule in `RouteConfigPath`.
 * Supports single instance docking multiple panels and multiple nodes without repeated startup.
 * Supports local + global (Redis) online IP restriction.
 * Supports node port level and user level speed limit, plus automatic over-speed limiting.
-* Supports Prometheus metrics endpoint exposure.
+* Supports xray-core app/metrics debug endpoints (`/debug/vars`, `/debug/pprof/`, loopback only).
 * Simple and clear configuration; modifying config triggers automatic hot restart.
 * Easy to compile and upgrade, can quickly follow Xray-core new features.
 
@@ -60,8 +60,7 @@ This project is just my personal learning, development and maintenance. I do not
 | VLESS PQE (Post-Quantum Encryption) | √ | — | — | — |
 | XHTTP extended transport | √ | √ | √ | √ |
 | TUN inbound | √ | √ | √ | √ |
-| Process-name routing/audit | √ | √ | √ | √ |
-| Prometheus Metrics | √ | √ | √ | √ |
+| app/metrics debug endpoints | √ | √ | √ | √ |
 
 ## Support for panels
 
@@ -101,28 +100,29 @@ The following options are placed under `ControllerConfig` of each `Nodes` entry:
 
 ```yaml
       # VLESS Post-Quantum Encryption (Xray-core v26.6.22+, mlkem768x25519plus)
-      # Only takes effect on VLESS inbound. A full PQE string (with padding) is required.
+      # Only takes effect on VLESS inbound. When enabled, BOTH Decryption and
+      # Encryption must be full PQE strings (with padding); otherwise the node
+      # refuses to start (a missing Encryption would break every user).
       PQEConfig:
         Enable: false
-        Decryption: # Format: mlkem768x25519plus.<mode>.<from>-<to>s.<base64 padding>
-        Encryption: # Must be compatible with Decryption
+        Decryption: # Required. Format: mlkem768x25519plus.<mode>.<from>-<to>s.<base64 padding>
+        Encryption: # Required, must be compatible with Decryption
       # TUN inbound (Xray-core v26.1.23+) for transparent proxying on the node host
       TUNConfig:
         Enable: false
         Name: tun0
         Tag: # Optional, defaults to tun_<nodeTag>
         Settings: {} # Raw JSON forwarded to xray-core's TUN inbound
-      # Process-name based routing/audit rules (Xray-core v26.1.23+)
-      ProcessRouteConfig:
-        Enable: false
-        RejectNames: # List of process names to reject, e.g. ["BitTorrent", "Thunder"]
-        RejectPaths: # List of executable paths to reject
-      # Prometheus metrics endpoint (Xray-core app/metrics)
+      # xray-core app/metrics listener (core-level app, first enabled node wins).
+      # NOTE: v26.9.30 only serves /debug/vars (expvar) and /debug/pprof/* —
+      # there is NO Prometheus /metrics endpoint. Listen must be a loopback
+      # address, otherwise the app is not registered.
       MetricsConfig:
         Enable: false
         Listen: 127.0.0.1:9090
-        Path: /metrics
 ```
+
+> For process-name/path based routing, use the core `process` rule in your `RouteConfigPath` routing configuration.
 
 ## Thanks
 

@@ -14,8 +14,8 @@ import (
 
 	"github.com/XrayR-project/XrayR/api"
 	"github.com/XrayR-project/XrayR/api/sspanel"
-	_ "github.com/XrayR-project/XrayR/cmd/distro/all"
 	"github.com/XrayR-project/XrayR/app/mydispatcher"
+	_ "github.com/XrayR-project/XrayR/cmd/distro/all"
 	"github.com/XrayR-project/XrayR/common/mylego"
 	. "github.com/XrayR-project/XrayR/service/controller"
 )
@@ -32,9 +32,16 @@ func TestController(t *testing.T) {
 	}}
 	serverConfig.Policy = policyConfig
 	config, _ := serverConfig.Build()
-	// Register the custom mydispatcher app so GetFeature(mydispatcher.Type())
-	// succeeds during controller.New().
-	config.App = append(config.App, serial.ToTypedMessage(&mydispatcher.Config{}))
+	// conf.Config.Build() injects the official dispatcher app; drop it so that
+	// XrayR's mydispatcher is the feature resolved via routing.DispatcherType().
+	apps := make([]*serial.TypedMessage, 0, len(config.App)+1)
+	for _, app := range config.App {
+		if app.Type == "xray.app.dispatcher.Config" {
+			continue
+		}
+		apps = append(apps, app)
+	}
+	config.App = append(apps, serial.ToTypedMessage(&mydispatcher.Config{}))
 
 	// config := &core.Config{
 	// 	App: []*serial.TypedMessage{

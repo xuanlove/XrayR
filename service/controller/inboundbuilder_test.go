@@ -168,4 +168,21 @@ func TestBuildPQE(t *testing.T) {
 	if _, err := InboundBuilder(bad, nodeInfo, "test_tag"); err == nil {
 		t.Fatal("expected error when PQE enabled but Decryption empty")
 	}
+
+	// Empty Encryption with Enable=true must error out: an inbound requiring PQE
+	// while users carry no Encryption string would silently break every user.
+	noEnc := &Config{
+		PQEConfig: &PQEConfig{Enable: true, Decryption: validPQE},
+	}
+	if _, err := InboundBuilder(noEnc, nodeInfo, "test_tag"); err == nil {
+		t.Fatal("expected error when PQE enabled but Encryption empty")
+	}
+
+	// A string without the mandatory prefix must error out early.
+	badPrefix := &Config{
+		PQEConfig: &PQEConfig{Enable: true, Decryption: "invalid.native.60-60s.abc", Encryption: validPQE},
+	}
+	if _, err := InboundBuilder(badPrefix, nodeInfo, "test_tag"); err == nil {
+		t.Fatal("expected error when PQE Decryption has an invalid prefix")
+	}
 }

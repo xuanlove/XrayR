@@ -92,36 +92,37 @@ func New(apiConfig *api.Config) *APIClient {
 // readLocalRuleList reads the local rule list file
 func readLocalRuleList(path string) (LocalRuleList []api.DetectRule) {
 	LocalRuleList = make([]api.DetectRule, 0)
-	if path != "" {
-		// open the file
-		file, err := os.Open(path)
+	if path == "" {
+		return LocalRuleList
+	}
 
-		defer func(file *os.File) {
-			err := file.Close()
-			if err != nil {
-				log.Printf("Error when closing file: %s", err)
-			}
-		}(file)
-		// handle errors while opening
+	file, err := os.Open(path)
+	if err != nil {
+		log.Printf("Error when opening rule list file %s: %s", path, err)
+		return LocalRuleList
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			log.Printf("Error when closing rule list file %s: %s", path, err)
+		}
+	}()
+
+	fileScanner := bufio.NewScanner(file)
+	for fileScanner.Scan() {
+		line := fileScanner.Text()
+		pattern, err := regexp.Compile(line)
 		if err != nil {
-			log.Printf("Error when opening file: %s", err)
-			return LocalRuleList
+			// Skip invalid rules instead of crashing the node at startup.
+			log.Printf("Skipping invalid rule %q in %s: %s", line, path, err)
+			continue
 		}
-
-		fileScanner := bufio.NewScanner(file)
-
-		// read line by line
-		for fileScanner.Scan() {
-			LocalRuleList = append(LocalRuleList, api.DetectRule{
-				ID:      -1,
-				Pattern: regexp.MustCompile(fileScanner.Text()),
-			})
-		}
-		// handle first encountered error while reading
-		if err := fileScanner.Err(); err != nil {
-			log.Fatalf("Error while reading file: %s", err)
-			return
-		}
+		LocalRuleList = append(LocalRuleList, api.DetectRule{
+			ID:      -1,
+			Pattern: pattern,
+		})
+	}
+	if err := fileScanner.Err(); err != nil {
+		log.Printf("Error while reading rule list file %s: %s", path, err)
 	}
 
 	return LocalRuleList

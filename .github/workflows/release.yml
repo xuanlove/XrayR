@@ -97,6 +97,9 @@ jobs:
       GOARCH: ${{ matrix.goarch }}
       GOARM: ${{ matrix.goarm }}
       CGO_ENABLED: 0
+      # Use the authoritative module proxy: third-party mirrors may serve content
+      # that does not match go.sum, which fails checksum verification.
+      GOPROXY: https://proxy.golang.org,direct
     steps:
       - name: Checkout codebase
         uses: actions/checkout@v3
@@ -111,7 +114,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v3
         with:
-          go-version: ^1.20
+          go-version-file: go.mod
 
       - name: Get project dependencies
         run: go mod download

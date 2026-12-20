@@ -89,7 +89,7 @@ type NodeInfo struct {
 // These fields map 1:1 to conf.SplitHTTPConfig and allow panels to leverage the new
 // CDN-bypass and multiplexing capabilities.
 type XHTTPConfig struct {
-	Mode                 string          `json:"mode"`                 // auto, packet-up, stream-up, stream-one
+	Mode                 string          `json:"mode"` // auto, packet-up, stream-up, stream-one
 	Path                 string          `json:"path"`
 	Host                 string          `json:"host"`
 	XPaddingObfsMode     bool            `json:"xPaddingObfsMode"`

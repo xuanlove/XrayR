@@ -31,11 +31,11 @@ A Xray backend framework that can easily support many panels.
 * 支持 VLESS 后量子加密（PQE，mlkem768x25519plus）。
 * 支持 XHTTP/SplitHTTP 扩展传输（Mode、XPaddingObfs、NoGRPCHeader、Xmux 等）。
 * 支持 TUN 入站，便于节点本机透明代理。
-* 支持基于进程名的路由/审计规则。
+* 支持通过 `RouteConfigPath` 路由配置使用内核 `process` 规则（按进程名/路径分流）。
 * 支持单实例对接多面板、多节点，无需重复启动。
 * 支持本地 + 全局（Redis）在线 IP 限制。
 * 支持节点端口级别、用户级别限速，以及超速自动限速。
-* 支持 Prometheus Metrics 端点暴露。
+* 支持 xray-core app/metrics 调试端点（`/debug/vars`、`/debug/pprof/`，仅限回环地址）。
 * 配置简单明了，修改配置自动热重启实例。
 * 方便编译和升级，可快速跟进 Xray-core 新特性。
 
@@ -60,8 +60,7 @@ A Xray backend framework that can easily support many panels.
 | VLESS PQE（后量子加密） | √ | — | — | — |
 | XHTTP 扩展传输 | √ | √ | √ | √ |
 | TUN 入站 | √ | √ | √ | √ |
-| 进程名路由/审计 | √ | √ | √ | √ |
-| Prometheus Metrics | √ | √ | √ | √ |
+| app/metrics 调试端点 | √ | √ | √ | √ |
 
 ## 支持前端
 
@@ -101,28 +100,27 @@ wget -N https://raw.githubusercontent.com/XrayR-project/XrayR-release/master/ins
 
 ```yaml
       # VLESS 后量子加密（Xray-core v26.6.22+，mlkem768x25519plus）
-      # 仅对 VLESS 入站生效。启用后必须提供完整的 PQE 字符串（含填充材料）。
+      # 仅对 VLESS 入站生效。启用后必须同时提供完整的 Decryption 与 Encryption
+      # 字符串（含填充材料），否则节点拒绝启动（缺少 Encryption 会导致全部用户无法连接）。
       PQEConfig:
         Enable: false
-        Decryption: # 格式: mlkem768x25519plus.<mode>.<from>-<to>s.<base64 padding>
-        Encryption: # 必须与 Decryption 兼容
+        Decryption: # 必填。格式: mlkem768x25519plus.<mode>.<from>-<to>s.<base64 padding>
+        Encryption: # 必填，且必须与 Decryption 兼容
       # TUN 入站（Xray-core v26.1.23+），用于节点本机透明代理
       TUNConfig:
         Enable: false
         Name: tun0
         Tag: # 可选，默认 tun_<nodeTag>
         Settings: {} # 转发给 xray-core TUN 入站的原始 JSON
-      # 基于进程名的路由/审计规则（Xray-core v26.1.23+）
-      ProcessRouteConfig:
-        Enable: false
-        RejectNames: # 拒绝的进程名列表，如 ["BitTorrent", "Thunder"]
-        RejectPaths: # 拒绝的进程可执行文件路径列表
-      # Prometheus Metrics 端点（Xray-core app/metrics）
+      # xray-core app/metrics 监听（核心级应用，取第一个启用的节点配置）
+      # 注意：v26.9.30 仅提供 /debug/vars（expvar）与 /debug/pprof/*，没有 Prometheus /metrics；
+      # Listen 必须为回环地址，否则不会注册该应用。
       MetricsConfig:
         Enable: false
         Listen: 127.0.0.1:9090
-        Path: /metrics
 ```
+
+> 按进程名/路径分流请使用 `RouteConfigPath` 路由配置中的内核 `process` 规则。
 
 ## Thanks
 
