@@ -68,6 +68,7 @@ A Xray backend framework that can easily support many panels.
 |------|:-----:|:------:|:-----------:|
 | sspanel-uim | √ | √ | √ (单端口多用户和 V2ray-Plugin) |
 | v2board / NewV2board | √ | √ | √ |
+| [Xboard](https://github.com/cedar2025/Xboard) | √ | √ | √ |
 | [PMPanel](https://github.com/ByteInternetHK/PMPanel) | √ | √ | √ |
 | [ProxyPanel](https://github.com/ProxyPanel/ProxyPanel) | √ | √ | √ |
 | [WHMCS (V2RaySocks)](https://v2raysocks.doxtex.com/) | √ | √ | √ |

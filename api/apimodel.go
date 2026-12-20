@@ -34,6 +34,13 @@ type NodeStatus struct {
 	Mem    float64
 	Disk   float64
 	Uptime uint64
+	// Extended absolute metrics (bytes), used by panels such as Xboard.
+	MemTotal  uint64
+	MemUsed   uint64
+	SwapTotal uint64
+	SwapUsed  uint64
+	DiskTotal uint64
+	DiskUsed  uint64
 }
 
 type NodeInfo struct {
@@ -83,6 +90,9 @@ type NodeInfo struct {
 	// VLESS Post-Quantum Encryption (PQE) options for v26.6+
 	EnablePQE bool
 	PQEConfig *PQEConfig
+	// VlessDecryption is the panel-provided VLESS decryption string (e.g. Xboard
+	// vless `decryption`), overriding the local PQEConfig decryption when set.
+	VlessDecryption string
 }
 
 // XHTTPConfig holds extended XHTTP/SplitHTTP transport options introduced in Xray-core v26.x.

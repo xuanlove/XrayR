@@ -68,6 +68,7 @@ This project is just my personal learning, development and maintenance. I do not
 |-------|:-----:|:------:|:-----------:|
 | sspanel-uim | √ | √ | √ (Single-port multi-user and V2Ray-Plugin) |
 | v2board / NewV2board | √ | √ | √ |
+| [Xboard](https://github.com/cedar2025/Xboard) | √ | √ | √ |
 | [PMPanel](https://github.com/ByteInternetHK/PMPanel) | √ | √ | √ |
 | [ProxyPanel](https://github.com/ProxyPanel/ProxyPanel) | √ | √ | √ |
 | [WHMCS (V2RaySocks)](https://v2raysocks.doxtex.com/) | √ | √ | √ |

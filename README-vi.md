@@ -68,6 +68,7 @@ Dự án này chỉ là học tập, phát triển và bảo trì cá nhân củ
 |-------|:-----:|:------:|:-----------:|
 | sspanel-uim | √ | √ | √ (Nhiều người dùng một cổng và V2Ray-Plugin) |
 | v2board / NewV2board | √ | √ | √ |
+| [Xboard](https://github.com/cedar2025/Xboard) | √ | √ | √ |
 | [PMPanel](https://github.com/ByteInternetHK/PMPanel) | √ | √ | √ |
 | [ProxyPanel](https://github.com/ProxyPanel/ProxyPanel) | √ | √ | √ |
 | [WHMCS (V2RaySocks)](https://v2raysocks.doxtex.com/) | √ | √ | √ |

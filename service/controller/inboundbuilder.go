@@ -72,7 +72,14 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 			// while its users carry no Encryption string would silently break every
 			// user, so both values are validated here.
 			decryption := "none"
-			if config.PQEConfig != nil && config.PQEConfig.Enable {
+			if nodeInfo.VlessDecryption != "" && nodeInfo.VlessDecryption != "none" {
+				// Panel-provided VLESS decryption string (e.g. Xboard vless
+				// encryption settings) takes precedence over local PQEConfig.
+				if !strings.HasPrefix(nodeInfo.VlessDecryption, pqePrefix) {
+					return nil, fmt.Errorf("VLESS decryption from panel must start with %q, got %q", pqePrefix, nodeInfo.VlessDecryption)
+				}
+				decryption = nodeInfo.VlessDecryption
+			} else if config.PQEConfig != nil && config.PQEConfig.Enable {
 				if config.PQEConfig.Decryption == "" {
 					return nil, errors.New("PQEConfig is enabled but Decryption is empty; provide a full mlkem768x25519plus string")
 				}
@@ -175,10 +182,11 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 		return nil, fmt.Errorf("convert TransportProtocol failed: %s", err)
 	}
 
+	acceptProxyProtocol := config.EnableProxyProtocol || nodeInfo.AcceptProxyProtocol
 	switch networkType {
 	case "tcp":
 		tcpSetting := &conf.TCPConfig{
-			AcceptProxyProtocol: config.EnableProxyProtocol,
+			AcceptProxyProtocol: acceptProxyProtocol,
 			HeaderConfig:        nodeInfo.Header,
 		}
 		streamSetting.TCPSettings = tcpSetting
@@ -186,7 +194,7 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 		headers := make(map[string]string)
 		headers["Host"] = nodeInfo.Host
 		wsSettings := &conf.WebSocketConfig{
-			AcceptProxyProtocol: config.EnableProxyProtocol,
+			AcceptProxyProtocol: acceptProxyProtocol,
 			Host:                nodeInfo.Host,
 			Path:                nodeInfo.Path,
 			Headers:             headers,
@@ -203,7 +211,7 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 			Headers:             nodeInfo.Headers,
 			Path:                nodeInfo.Path,
 			Host:                nodeInfo.Host,
-			AcceptProxyProtocol: nodeInfo.AcceptProxyProtocol,
+			AcceptProxyProtocol: acceptProxyProtocol,
 		}
 		streamSetting.HTTPUPGRADESettings = httpupgradeSettings
 	case "splithttp", "xhttp":
@@ -259,25 +267,27 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 
 	// Build TLS and REALITY settings
 	var isREALITY bool
-	if config.DisableLocalREALITYConfig {
-		if nodeInfo.REALITYConfig != nil && nodeInfo.EnableREALITY {
-			isREALITY = true
-			streamSetting.Security = "reality"
+	if nodeInfo.REALITYConfig != nil && nodeInfo.EnableREALITY && (config.DisableLocalREALITYConfig || !config.EnableREALITY) {
+		isREALITY = true
+		streamSetting.Security = "reality"
 
-			r := nodeInfo.REALITYConfig
-			streamSetting.REALITYSettings = &conf.REALITYConfig{
-				Show:         config.REALITYConfigs.Show,
-				Dest:         []byte(`"` + r.Dest + `"`),
-				Xver:         r.ProxyProtocolVer,
-				ServerNames:  r.ServerNames,
-				PrivateKey:   r.PrivateKey,
-				MinClientVer: r.MinClientVer,
-				MaxClientVer: r.MaxClientVer,
-				MaxTimeDiff:  r.MaxTimeDiff,
-				ShortIds:     r.ShortIds,
-			}
+		r := nodeInfo.REALITYConfig
+		show := false
+		if config.REALITYConfigs != nil {
+			show = config.REALITYConfigs.Show
 		}
-	} else if config.EnableREALITY && config.REALITYConfigs != nil {
+		streamSetting.REALITYSettings = &conf.REALITYConfig{
+			Show:         show,
+			Dest:         []byte(`"` + r.Dest + `"`),
+			Xver:         r.ProxyProtocolVer,
+			ServerNames:  r.ServerNames,
+			PrivateKey:   r.PrivateKey,
+			MinClientVer: r.MinClientVer,
+			MaxClientVer: r.MaxClientVer,
+			MaxTimeDiff:  r.MaxTimeDiff,
+			ShortIds:     r.ShortIds,
+		}
+	} else if !config.DisableLocalREALITYConfig && config.EnableREALITY && config.REALITYConfigs != nil {
 		isREALITY = true
 		streamSetting.Security = "reality"
 
@@ -308,7 +318,7 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 	}
 
 	// Support ProxyProtocol for any transport protocol
-	if networkType != "tcp" && networkType != "ws" && config.EnableProxyProtocol {
+	if networkType != "tcp" && networkType != "ws" && acceptProxyProtocol {
 		sockoptConfig := &conf.SocketConfig{
 			AcceptProxyProtocol: config.EnableProxyProtocol,
 		}

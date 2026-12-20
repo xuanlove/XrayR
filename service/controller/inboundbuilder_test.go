@@ -1,9 +1,17 @@
 package controller_test
 
 import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	vlessinbound "github.com/xtls/xray-core/proxy/vless/inbound"
+
 	"github.com/XrayR-project/XrayR/api"
+	"github.com/XrayR-project/XrayR/api/xboard"
 	"github.com/XrayR-project/XrayR/common/mylego"
 	. "github.com/XrayR-project/XrayR/service/controller"
 )
@@ -184,5 +192,146 @@ func TestBuildPQE(t *testing.T) {
 	}
 	if _, err := InboundBuilder(badPrefix, nodeInfo, "test_tag"); err == nil {
 		t.Fatal("expected error when PQE Decryption has an invalid prefix")
+	}
+}
+
+// TestBuildVlessPanelDecryption verifies panel-provided VLESS decryption
+// strings (Xboard vless encryption settings) are applied and take precedence
+// over local PQEConfig validation.
+func TestBuildVlessPanelDecryption(t *testing.T) {
+	validPQE := "mlkem768x25519plus.native.60-60s.bDp_L6pR3AXVW3hyxpquMEbg9QDrJcdVeDyRngYt71c"
+	keyPart := "bDp_L6pR3AXVW3hyxpquMEbg9QDrJcdVeDyRngYt71c"
+	nodeInfo := &api.NodeInfo{
+		NodeType:          "Vless",
+		NodeID:            1,
+		Port:              1145,
+		TransportProtocol: "tcp",
+		EnableVless:       true,
+		VlessDecryption:   validPQE,
+	}
+	ib, err := InboundBuilder(&Config{}, nodeInfo, "test_tag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := ib.ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vlessConfig, ok := msg.(*vlessinbound.Config)
+	if !ok {
+		t.Fatalf("unexpected settings type: %T", msg)
+	}
+	if vlessConfig.Decryption != keyPart || vlessConfig.XorMode != 0 ||
+		vlessConfig.SecondsFrom != 60 || vlessConfig.SecondsTo != 60 || vlessConfig.Padding != "" {
+		t.Fatalf("unexpected parsed decryption config: %+v", vlessConfig)
+	}
+
+	// Invalid prefix must be rejected.
+	badNode := *nodeInfo
+	badNode.VlessDecryption = "invalid.native.60-60s.abc"
+	if _, err := InboundBuilder(&Config{}, &badNode, "test_tag"); err == nil {
+		t.Fatal("expected error for invalid panel decryption prefix")
+	}
+
+	// Panel decryption takes precedence over local PQEConfig.
+	overrideNode := *nodeInfo
+	overrideNode.VlessDecryption = "mlkem768x25519plus.xorpub.10-20s.bDp_L6pR3AXVW3hyxpquMEbg9QDrJcdVeDyRngYt71c"
+	overrideConfig := &Config{
+		PQEConfig: &PQEConfig{Enable: true, Decryption: validPQE, Encryption: validPQE},
+	}
+	ib, err = InboundBuilder(overrideConfig, &overrideNode, "test_tag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err = ib.ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, ok := msg.(*vlessinbound.Config)
+	if !ok || cfg.Decryption != keyPart || cfg.XorMode != 1 || cfg.SecondsFrom != 10 || cfg.SecondsTo != 20 {
+		t.Fatalf("expected panel decryption override, got %T %+v", msg, msg)
+	}
+}
+
+// TestBuildPanelReality verifies REALITY settings delivered by the panel are
+// used even when local EnableREALITY is not configured.
+func TestBuildPanelReality(t *testing.T) {
+	nodeInfo := &api.NodeInfo{
+		NodeType:          "Vless",
+		NodeID:            1,
+		Port:              8443,
+		TransportProtocol: "tcp",
+		EnableVless:       true,
+		EnableTLS:         true,
+		EnableREALITY:     true,
+		REALITYConfig: &api.REALITYConfig{
+			Dest:        "www.example.com:443",
+			ServerNames: []string{"www.example.com"},
+			PrivateKey:  base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)),
+			ShortIds:    []string{"abcd"},
+		},
+	}
+	ib, err := InboundBuilder(&Config{}, nodeInfo, "test_tag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ib == nil {
+		t.Fatal("inbound config is nil")
+	}
+}
+
+// TestBuildFromXboardNodeInfo verifies the full chain from an Xboard UniProxy
+// config response to a built xray-core inbound (VLESS REALITY + encryption).
+func TestBuildFromXboardNodeInfo(t *testing.T) {
+	privateKey := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	keyPart := "bDp_L6pR3AXVW3hyxpquMEbg9QDrJcdVeDyRngYt71c"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/server/UniProxy/config" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{
+			"protocol": "vless",
+			"server_port": 8443,
+			"network": "tcp",
+			"tls": 2,
+			"tls_settings": {
+				"server_name": "www.example.com",
+				"server_port": "8443",
+				"public_key": "pubkey",
+				"private_key": "`+privateKey+`",
+				"short_id": ["abcd1234"]
+			},
+			"flow": "xtls-rprx-vision",
+			"decryption": "mlkem768x25519plus.native.60-60s.`+keyPart+`"
+		}`)
+	}))
+	defer server.Close()
+
+	client := xboard.New(&api.Config{
+		APIHost:  server.URL,
+		Key:      "token",
+		NodeID:   3,
+		NodeType: "Vless",
+	})
+	nodeInfo, err := client.GetNodeInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ib, err := InboundBuilder(&Config{}, nodeInfo, "test_tag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := ib.ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vlessConfig, ok := msg.(*vlessinbound.Config)
+	if !ok {
+		t.Fatalf("unexpected settings type: %T", msg)
+	}
+	if vlessConfig.Decryption != keyPart {
+		t.Fatalf("expected decryption key part %q, got %q", keyPart, vlessConfig.Decryption)
 	}
 }

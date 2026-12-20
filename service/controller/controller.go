@@ -497,16 +497,22 @@ func (c *Controller) userInfoMonitor() (err error) {
 	}
 
 	// Get server status
-	CPU, Mem, Disk, Uptime, err := serverstatus.GetSystemInfo()
+	status, err := serverstatus.GetSystemStatus()
 	if err != nil {
 		c.logger.Print(err)
 	}
 	err = c.apiClient.ReportNodeStatus(
 		&api.NodeStatus{
-			CPU:    CPU,
-			Mem:    Mem,
-			Disk:   Disk,
-			Uptime: Uptime,
+			CPU:       status.CPU,
+			Mem:       status.Mem,
+			Disk:      status.Disk,
+			Uptime:    status.Uptime,
+			MemTotal:  status.MemTotal,
+			MemUsed:   status.MemUsed,
+			SwapTotal: status.SwapTotal,
+			SwapUsed:  status.SwapUsed,
+			DiskTotal: status.DiskTotal,
+			DiskUsed:  status.DiskUsed,
 		})
 	if err != nil {
 		c.logger.Print(err)
